@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
     private var statusMessage by mutableStateOf("Scan NFC card to continue")
 
     // Fixed token the app expects to find on the card
+    // Change this into a Hash and store in a secure location later
     private val expectedPassword = "A84F2C91B7D4"
 
     // Fixed storage location on the tag
