@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
     private var nfcAdapter: NfcAdapter? = null
     private lateinit var pendingIntent: PendingIntent
 
+    // UI state: drives Compose recomposition when NFC events occur.
     private var unlocked by mutableStateOf(false)
     private var statusMessage by mutableStateOf("Scan NFC card to continue")
 
@@ -44,8 +45,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Determine whether this device supports NFC.
         nfcAdapter = NfcAdapter.getDefaultAdapter(this)
 
+        // Ensure NFC scans are routed to this activity while in the foreground.
         pendingIntent = PendingIntent.getActivity(
             this,
             0,
@@ -53,6 +56,7 @@ class MainActivity : ComponentActivity() {
             PendingIntent.FLAG_MUTABLE
         )
 
+        // Render the UI; it reacts to `unlocked` and `statusMessage`.
         setContent {
             AppContent(
                 nfcAvailable = nfcAdapter != null,
@@ -68,17 +72,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Enable NFC foreground dispatch so onNewIntent receives tag scans.
         nfcAdapter?.enableForegroundDispatch(this, pendingIntent, null, null)
     }
 
     override fun onPause() {
         super.onPause()
+        // Disable foreground dispatch when the app is not active.
         nfcAdapter?.disableForegroundDispatch(this)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
 
+        // NFC scan entry point: extract the tag and validate it is MIFARE Classic.
         val tag: Tag = intent.getParcelableExtra(NfcAdapter.EXTRA_TAG) ?: return
         Log.d("NFC", "Tag discovered")
 
@@ -89,10 +96,12 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        // Read and validate the configured block on the tag.
         checkFixedBlock(mifare)
     }
 
     private fun checkFixedBlock(mifare: MifareClassic) {
+        // Try common keys; sector must authenticate before any block read.
         val candidateKeys = listOf(
             MifareClassic.KEY_DEFAULT,
             MifareClassic.KEY_NFC_FORUM,
@@ -114,6 +123,7 @@ class MainActivity : ComponentActivity() {
                 return
             }
 
+            // Authenticate the target sector with any known key.
             val authMode = authenticateSector(mifare, targetSector, candidateKeys)
             if (authMode == null) {
                 unlocked = false
@@ -124,6 +134,7 @@ class MainActivity : ComponentActivity() {
 
             Log.d("NFC", "Authenticated sector $targetSector with Key $authMode")
 
+            // Read and compare the block data to the expected password token.
             val raw = mifare.readBlock(targetBlock)
             val hex = raw.joinToString(" ") { "%02X".format(it) }
             val text = decodeBlock(raw)
@@ -148,6 +159,7 @@ class MainActivity : ComponentActivity() {
             statusMessage = "NFC error: ${e.message ?: "unknown error"}"
             Log.e("NFC", "Error reading tag", e)
         } finally {
+            // Always release the tag connection.
             try {
                 mifare.close()
             } catch (_: Exception) {
@@ -160,6 +172,7 @@ class MainActivity : ComponentActivity() {
         sector: Int,
         candidateKeys: List<ByteArray>
     ): String? {
+        // Attempt authentication with Key A then Key B for each candidate key.
         for (key in candidateKeys) {
             if (mifare.authenticateSectorWithKeyA(sector, key)) {
                 return "A"
@@ -176,6 +189,7 @@ class MainActivity : ComponentActivity() {
         sector: Int,
         block: Int
     ): Boolean {
+        // Verify that sector/block exist and the block is not the trailer block.
         if (sector < 0 || sector >= mifare.sectorCount) return false
         if (block < 0 || block >= mifare.blockCount) return false
 
@@ -187,12 +201,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun decodeBlock(bytes: ByteArray): String {
+        // Decode UTF-8 text from a 16-byte MIFARE Classic block.
         return bytes.toString(Charsets.UTF_8)
             .trimEnd('\u0000')
             .trim()
     }
 
     private fun encodeBlock(text: String): ByteArray {
+        // Encode text into a fixed 16-byte block (zero-padded).
         val result = ByteArray(MifareClassic.BLOCK_SIZE)
         val source = text.toByteArray(Charsets.UTF_8)
         val count = minOf(source.size, result.size)
@@ -208,9 +224,11 @@ fun AppContent(
     statusMessage: String,
     onLockAgain: () -> Unit
 ) {
+    // Main UI surface; switches based on NFC availability and unlock state.
     Surface(modifier = Modifier.fillMaxSize()) {
         when {
             !nfcAvailable -> {
+                // Device has no NFC hardware.
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -226,6 +244,7 @@ fun AppContent(
             }
 
             !unlocked -> {
+                // Locked state: prompt user to scan a card.
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -251,6 +270,7 @@ fun AppContent(
             }
 
             else -> {
+                // Unlocked state: show protected content and allow relock.
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
